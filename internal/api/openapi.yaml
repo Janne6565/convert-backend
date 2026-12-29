@@ -1,0 +1,280 @@
+openapi: 3.0.3
+info:
+  title: Convert
+  version: "1"
+  description: |
+    Converts files. Every path needs an Authentik session, which the proxy checks before a request
+    gets here. An expired session answers with a redirect to another origin, so fetch with
+    `redirect: manual` to notice it. Errors are RFC 9457 problems, switch on `code`.
+
+    Upload: create the file, then send its bytes in order with PATCH. Each request must finish
+    within 60 seconds, so adapt the chunk size to the speed. After a broken connection, get the
+    file and continue at `uploaded`. A conversion may be requested before the upload is complete.
+servers:
+  - url: /
+paths:
+  /api/v1/me:
+    get:
+      operationId: getMe
+      tags: [account]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/formats:
+    get:
+      operationId: getFormats
+      tags: [formats]
+      summary: "All formats and what each can become. Constant while the server runs."
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Format' } } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/files:
+    get:
+      operationId: listFiles
+      tags: [files]
+      summary: "Everything of the signed-in person, newest first."
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/Snapshot' } } }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createFile
+      tags: [files]
+      summary: "Announce an upload. 415 unknown_format, 507 storage_full."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, size]
+              properties:
+                name: { type: string }
+                size: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: '#/components/schemas/File' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/files/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      operationId: getFile
+      tags: [files]
+      summary: "410 deleted if the file expired or was deleted within the last week."
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/File' } } }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteFile
+      tags: [files]
+      summary: "Delete the original and all results, and stop what is running."
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/files/{id}/content:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      operationId: uploadChunk
+      tags: [files]
+      summary: "Append bytes. 409 wrong_offset names the right offset in the Upload-Offset header."
+      parameters:
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uploaded]
+                properties:
+                  uploaded: { type: integer, format: int64 }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/files/{id}/conversions:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      operationId: createConversion
+      tags: [conversions]
+      summary: "Convert. Replaces an unfinished or failed conversion of the file, keeps finished ones."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target: { type: string }
+                options: { $ref: '#/components/schemas/Options' }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: '#/components/schemas/File' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/conversions/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    delete:
+      operationId: deleteConversion
+      tags: [conversions]
+      summary: "Cancel an unfinished conversion or delete a result."
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/conversions/{id}/result:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      operationId: downloadResult
+      tags: [conversions]
+      summary: "Download. Link to it instead of fetching it."
+      responses:
+        "200":
+          description: OK
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/results:
+    get:
+      operationId: downloadResults
+      tags: [conversions]
+      summary: "Download several results, or all of them, as one ZIP."
+      parameters:
+        - name: conversion
+          in: query
+          schema: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content: { application/zip: { schema: { type: string, format: binary } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/events:
+    get:
+      operationId: events
+      tags: [files]
+      summary: "Server-sent events named `files`. The first one is the complete list."
+      responses:
+        "200":
+          description: OK
+          content: { text/event-stream: { schema: { $ref: '#/components/schemas/Update' } } }
+        default: { $ref: '#/components/responses/Problem' }
+components:
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+  responses:
+    Problem:
+      description: Problem
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  schemas:
+    Problem:
+      type: object
+      required: [status, code, title]
+      properties:
+        status: { type: integer }
+        code: { type: string }
+        title: { type: string }
+    Me:
+      type: object
+      required: [username, name, signOutUrl]
+      properties:
+        username: { type: string }
+        name: { type: string }
+        signOutUrl: { type: string }
+    Kind: { type: string, enum: [video, audio, image, document, archive] }
+    Format:
+      type: object
+      required: [id, label, kind, extensions, targets]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        kind: { $ref: '#/components/schemas/Kind' }
+        extensions: { type: array, items: { type: string } }
+        targets:
+          type: array
+          items:
+            type: object
+            required: [id, options]
+            properties:
+              id: { type: string }
+              options: { type: string, enum: [video, audio, image, pdf_images, none] }
+    Options:
+      type: object
+      description: "Only fields of the target's option set. Leave out what stays at its default."
+      properties:
+        quality: { type: string, enum: [small, balanced, high] }
+        height: { type: integer, enum: [2160, 1440, 1080, 720, 480, 360], description: "Upper limit for the shorter edge." }
+        trimStart: { type: number, description: Seconds. }
+        trimEnd: { type: number, description: Seconds. }
+        removeAudio: { type: boolean }
+        bitrate: { type: integer, enum: [96, 128, 160, 192, 256, 320], description: kbit/s. }
+        sampleRate: { type: integer, enum: [22050, 44100, 48000] }
+        channels: { type: integer, enum: [1, 2] }
+        imageQuality: { type: integer, minimum: 1, maximum: 100 }
+        maxEdge: { type: integer, minimum: 16, maximum: 16384 }
+        removeMetadata: { type: boolean }
+        dpi: { type: integer, minimum: 36, maximum: 600 }
+        pageFrom: { type: integer, minimum: 1 }
+        pageTo: { type: integer, minimum: 1 }
+    Conversion:
+      type: object
+      required: [id, target, options, status, queuePosition, progress, secondsLeft, error, result, createdAt, finishedAt]
+      properties:
+        id: { type: string }
+        target: { type: string }
+        options: { $ref: '#/components/schemas/Options' }
+        status: { type: string, enum: [waiting, queued, running, done, failed], description: "waiting means for the upload." }
+        queuePosition: { type: integer, nullable: true }
+        progress: { type: number, nullable: true, description: "0 to 1. Null while running means the tool does not tell." }
+        secondsLeft: { type: integer, nullable: true }
+        error:
+          type: string
+          nullable: true
+          enum: [damaged, password_protected, timeout, storage_full, no_audio, no_text, no_such_page, trim_beyond_end, interrupted, internal, null]
+        result:
+          type: object
+          nullable: true
+          required: [name, size, count]
+          properties:
+            name: { type: string }
+            size: { type: integer, format: int64 }
+            count: { type: integer, description: "More than 1 means the result is a ZIP of that many files." }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+    File:
+      type: object
+      required: [id, name, format, kind, size, uploaded, createdAt, expiresAt, conversions]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        format: { type: string }
+        kind: { $ref: '#/components/schemas/Kind' }
+        size: { type: integer, format: int64 }
+        uploaded: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        conversions: { type: array, items: { $ref: '#/components/schemas/Conversion' } }
+    Snapshot:
+      type: object
+      required: [acceptingUploads, files]
+      properties:
+        acceptingUploads: { type: boolean }
+        files: { type: array, items: { $ref: '#/components/schemas/File' } }
+    Update:
+      type: object
+      required: [reset, acceptingUploads, files, removed]
+      properties:
+        reset: { type: boolean, description: "files is the complete list, forget everything else." }
+        acceptingUploads: { type: boolean }
+        files: { type: array, items: { $ref: '#/components/schemas/File' } }
+        removed: { type: array, items: { type: string } }
