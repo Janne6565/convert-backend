@@ -313,10 +313,18 @@ func TestSandbox(t *testing.T) {
 	if os.Getenv("CONVERT_REQUIRE_TOOLS") == "" {
 		t.Skip("the sandbox only exists on Linux")
 	}
-	secret := filepath.Join("/var/tmp", "secret.txt")
+	// Not in /tmp, which the tools may use. In production all of this is in /data.
+	outside := func() string {
+		dir, err := os.MkdirTemp("/var/tmp", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		return dir
+	}
+	secret := filepath.Join(outside(), "secret.txt")
 	write(t, secret, "topsecret")
-	defer os.Remove(secret)
-	r := &run{Job: Job{Source: filepath.Join(t.TempDir(), "source.txt"), WorkDir: t.TempDir()}, ctx: context.Background()}
+	r := &run{Job: Job{Source: filepath.Join(outside(), "source.txt"), WorkDir: outside()}, ctx: context.Background()}
 	write(t, r.Source, "allowed")
 	if out, err := r.command(nil, "cat", r.Source); err != nil || out != "allowed" {
 		t.Fatalf("source: %q %v", out, err)
