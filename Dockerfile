@@ -20,11 +20,20 @@ RUN useradd --uid 10001 --create-home convert && install -d -o convert /data
 ENV CONVERT_DATA_DIR=/data
 USER 10001
 
-# Converts every pair of formats with exactly the tools that ship. CI builds this target.
-FROM runtime AS test
-COPY --from=build /out/engine.test /out/api.test /
+# Converts every pair of formats with exactly the tools that ship. CI builds the test target,
+# which runs both suites at the same time.
+FROM runtime AS test-engine
+COPY --from=build /out/engine.test /
 ENV CONVERT_REQUIRE_TOOLS=1
-RUN /engine.test -test.parallel 4 && /api.test
+RUN /engine.test -test.parallel 4 && touch /tmp/ok
+
+FROM runtime AS test-api
+COPY --from=build /out/api.test /
+RUN /api.test && touch /tmp/ok
+
+FROM scratch AS test
+COPY --from=test-engine /tmp/ok /engine
+COPY --from=test-api /tmp/ok /api
 
 FROM runtime
 COPY --from=build /out/convert /usr/local/bin/convert-server

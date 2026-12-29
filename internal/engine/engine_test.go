@@ -92,9 +92,11 @@ func TestEveryPair(t *testing.T) {
 	at := func(id string) string { return filepath.Join(dir, "source."+id) }
 
 	tool(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=321x181:d=1:r=10", "-f", "lavfi", "-i", "sine=d=1", "-c:v", "mpeg4", "-c:a", "aac", at("mp4"))
-	for _, id := range []string{"mkv", "mov", "webm", "avi"} {
-		tool(t, "ffmpeg", "-v", "error", "-i", at("mp4"), at(id))
+	// The odd size is on purpose, most encoders refuse it.
+	for _, id := range []string{"mkv", "mov", "avi"} {
+		tool(t, "ffmpeg", "-v", "error", "-i", at("mp4"), "-c:v", "mpeg4", at(id))
 	}
+	tool(t, "ffmpeg", "-v", "error", "-i", at("mp4"), at("webm"))
 	for _, id := range []string{"mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"} {
 		tool(t, "ffmpeg", "-v", "error", "-i", at("mp4"), "-vn", at(id))
 	}
@@ -244,7 +246,7 @@ func TestRemoveMetadata(t *testing.T) {
 			t.Errorf("%s still has the artist", target)
 		}
 		if out := tool(t, "magick", "identify", "-verbose", magickPath(target, res.Path)); strings.Contains(out, "GPS") || !strings.Contains(out, "150x100") {
-			t.Errorf("%s: %s", target, out)
+			t.Errorf("%s: %.3000s", target, out)
 		}
 	}
 }
@@ -322,7 +324,7 @@ func TestSandbox(t *testing.T) {
 	if out, err := r.command(nil, "cat", secret); err == nil {
 		t.Fatalf("read %q", out)
 	}
-	if _, err := r.command(nil, "touch", r.Source); err == nil {
+	if _, err := r.command(nil, "cp", "/etc/hostname", r.Source); err == nil {
 		t.Fatal("changed the source")
 	}
 	if _, err := r.command(nil, "touch", filepath.Join(r.WorkDir, "x")); err != nil {

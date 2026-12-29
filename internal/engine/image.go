@@ -48,7 +48,8 @@ func (r *run) image() error {
 	}
 	if or(o.RemoveMetadata, false) {
 		// The colour profile stays. Without it, photos from newer phones look dull.
-		args = append(args, "+profile", "!icc,*", "+set", "comment", "+set", "exif:*", "+set", "date:*")
+		args = append(args, "+profile", "!icc,*", "+set", "comment",
+			"-define", "png:exclude-chunks=eXIf,tEXt,zTXt,iTXt,tIME,date")
 	}
 	if slices.Contains([]string{"jpg", "pdf"}, target) {
 		args = append(args, "-background", "white", "-alpha", "remove", "-alpha", "off")
